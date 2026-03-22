@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 import traceback as _traceback
 
 from config import LOG_DIR, BASE_DIR, KRASIS_URL, KRASIS_MODEL, SYSTEM_PROMPT
-from agents.runners import call_agent, call_agent_deep, agent_tool_loop, needs_deep_thinking
+from agents.runners import call_agent, call_agent_deep, call_agent_streaming, agent_tool_loop, needs_deep_thinking, get_streaming_payload, _strip_think_tags, _is_degenerate, _is_meta_analysis, _is_bad_output, _SHALLOW_RE
 from agents.news_ingest import news_ingest_loop
 from tools.email import get_unseen_counts
 from memory.session import build_context, record_event, read_state
@@ -91,7 +91,7 @@ def needs_tools(text: str) -> bool:
 
 # ── State ─────────────────────────────────────────────────────────────────────
 model_ready: bool = False
-_HISTORY_LIMIT = 20  # pairs — Qwen3.5-35B-A3B supports 262K context
+_HISTORY_LIMIT = 10  # pairs — keep small to reduce prefill VRAM
 conversation_history: list[dict] = []
 
 # ── Event queue & pending responses ───────────────────────────────────────────
@@ -156,37 +156,15 @@ async def chat_stream_endpoint(request: Request):
             except Exception as e:
                 yield f"data: {json.dumps({'error': str(e)})}\n\n"
         else:
-            # Streaming chat
-            user_msg = f"{context}\n\n{text}".strip() if context else text
+            # Streaming chat with meta-analysis detection + auto-retry
             history_window = conversation_history[-(_HISTORY_LIMIT * 2):]
-            messages = [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                *history_window,
-                {"role": "user", "content": user_msg},
-            ]
-            payload = {
-                "model": KRASIS_MODEL,
-                "messages": messages,
-                "stream": True,
-            }
-            try:
-                async with httpx.AsyncClient(timeout=600) as client:
-                    async with client.stream("POST", f"{KRASIS_URL}/chat/completions", json=payload) as resp:
-                        async for line in resp.aiter_lines():
-                            if line.startswith("data: "):
-                                raw = line[6:]
-                                if raw.strip() == "[DONE]":
-                                    break
-                                try:
-                                    chunk = json.loads(raw)
-                                    token = chunk["choices"][0]["delta"].get("content", "")
-                                    if token:
-                                        full_response += token
-                                        yield f"data: {json.dumps({'token': token})}\n\n"
-                                except (json.JSONDecodeError, KeyError):
-                                    pass
-            except Exception as e:
-                yield f"data: {json.dumps({'error': str(e)})}\n\n"
+            async for event in call_agent_streaming(text, context, history=history_window):
+                if event["type"] == "token":
+                    yield f"data: {json.dumps({'token': event['data']})}\n\n"
+                elif event["type"] == "error":
+                    yield f"data: {json.dumps({'error': event['data']})}\n\n"
+                elif event["type"] == "done":
+                    full_response = event["data"]
 
         yield f"data: {json.dumps({'done': True})}\n\n"
 
@@ -197,7 +175,6 @@ async def chat_stream_endpoint(request: Request):
                 conversation_history = conversation_history[-(_HISTORY_LIMIT * 2):]
 
         record_event("user_message", text, full_response)
-        asyncio.create_task(_async_memory_store(text, full_response))
 
     return StreamingResponse(generate(), media_type="text/event-stream")
 
@@ -275,20 +252,42 @@ async def stdin_loop() -> None:
         text = line.strip()
         if not text:
             continue
-        context = build_context(text)
+        # Handle simple greetings locally (model degenerates on these)
+        if _SHALLOW_RE.match(text.strip()):
+            import random
+            _greetings = [
+                "Hey, what's up?",
+                "Hey Andrew. What are you working on?",
+                "What's going on?",
+                "Hey. Need anything?",
+                "Yo. What can I do for you?",
+            ]
+            result = random.choice(_greetings)
+            print(f"\nAI: {result}\n")
+            chat_history.append({"role": "user", "content": text})
+            chat_history.append({"role": "assistant", "content": result})
+            record_event("user_message", text, result)
+            continue
+        # Zero-latency direct commands (open apps/sites)
+        direct = await try_direct_command(text)
+        if direct:
+            print(f"\nAI: {direct}\n")
+            chat_history.append({"role": "user", "content": text})
+            chat_history.append({"role": "assistant", "content": direct})
+            record_event("user_message", text, direct)
+            continue
+        # Skip context for now — ChromaDB context confuses the quantized model
+        context = ""
         if needs_tools(text):
             result = await agent_tool_loop(text, context, history=chat_history)
-        elif needs_deep_thinking(text):
-            print("  [thinking deeply...]\n")
-            result = await call_agent_deep(text, context, history=chat_history)
         else:
             result = await call_agent(text, context, history=chat_history)
         print(f"\nAI: {result}\n")
         # Keep conversation history (last 20 turns to fit context window)
         chat_history.append({"role": "user", "content": text})
         chat_history.append({"role": "assistant", "content": result})
-        if len(chat_history) > 40:
-            chat_history = chat_history[-40:]
+        if len(chat_history) > 20:
+            chat_history = chat_history[-20:]
         record_event("user_message", text, result)
 
 # ── Model warmup ──────────────────────────────────────────────────────────────
@@ -299,9 +298,9 @@ async def warmup_model() -> None:
         async with httpx.AsyncClient(timeout=120) as client:
             resp = await client.post(f"{KRASIS_URL}/chat/completions", json={
                 "model": KRASIS_MODEL,
-                "messages": [{"role": "user", "content": "hi"}],
+                "messages": [{"role": "user", "content": "x"}],
                 "stream": False,
-                "max_tokens": 5,
+                "max_tokens": 1,
             })
             resp.raise_for_status()
         log.info(f"{KRASIS_MODEL} ready.")
