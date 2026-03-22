@@ -1,0 +1,7 @@
+httpx
+chromadb
+trimesh
+mcp[cli]
+uvicorn
+starlette
+fastapi

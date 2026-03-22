@@ -1,0 +1,28 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Data (local state, not portable)
+data/
+*.log
+logs/
+
+# IDE / tools
+.claude/
+.playwright-mcp/
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Secrets (in case they get filled in)
+.env
+*.key
+*.pem
+.webui_secret_key

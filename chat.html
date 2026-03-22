@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stack // Local AI</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@300;400;500&family=Geist:wght@300;400;500&display=swap');
+
+  :root {
+    --bg: #f5f3ef;
+    --panel: #faf9f7;
+    --panel-alt: #f0ede8;
+    --border: #e2ddd7;
+    --border-soft: #ece8e2;
+    --text: #2a2520;
+    --text-mid: #6b6560;
+    --text-dim: #a09890;
+    --accent: #2563eb;
+    --accent-soft: #dbeafe;
+    --think-bg: #fefce8;
+    --think-border: #fde68a;
+    --think-text: #92400e;
+    --think-label: #d97706;
+    --user-bubble: #2563eb;
+    --code-bg: #f1ede8;
+    --font-sans: 'Geist', 'Segoe UI', system-ui, sans-serif;
+    --font-mono: 'Geist Mono', 'Cascadia Code', 'Consolas', monospace;
+    --radius: 14px;
+    --radius-sm: 8px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font-sans); font-size: 14px; overflow: hidden; }
+
+  #app {
+    display: grid;
+    grid-template-rows: 52px 1fr;
+    height: 100vh;
+  }
+
+  /* ── HEADER ── */
+  #header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+
+  #header-logo {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+  #header-logo span { color: var(--accent); }
+
+  #header-divider { width: 1px; height: 20px; background: var(--border); }
+
+  #model-select {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    color: var(--text-mid);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    outline: none;
+    cursor: pointer;
+    min-width: 170px;
+    transition: border-color 0.15s;
+  }
+  #model-select:hover { border-color: var(--accent); }
+  #model-select option { background: #fff; }
+
+  #header-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+
+  #status-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    transition: all 0.2s;
+  }
+  #status-pill.thinking {
+    background: var(--think-bg);
+    border-color: var(--think-border);
+    color: var(--think-label);
+  }
+  #status-pill.generating {
+    background: var(--accent-soft);
+    border-color: #93c5fd;
+    color: var(--accent);
+  }
+  #status-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--text-dim);
+    transition: background 0.2s;
+  }
+  #status-pill.thinking #status-dot { background: var(--think-label); animation: pulse 1.2s ease infinite; }
+  #status-pill.generating #status-dot { background: var(--accent); animation: pulse 0.8s ease infinite; }
+  @keyframes pulse { 0%,100%{transform:scale(1);opacity:1} 50%{transform:scale(0.6);opacity:0.5} }
+
+  #toggle-think {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    color: var(--text-mid);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    padding: 5px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  #toggle-think:hover { border-color: var(--think-label); color: var(--think-label); background: var(--think-bg); }
+
+  /* ── MAIN ── */
+  #main {
+    display: grid;
+    grid-template-columns: 1fr 320px;
+    overflow: hidden;
+    transition: grid-template-columns 0.25s cubic-bezier(0.4,0,0.2,1);
+  }
+  #main.collapsed { grid-template-columns: 1fr 0px; }
+
+  /* ── CHAT PANEL ── */
+  #chat-panel {
+    display: grid;
+    grid-template-rows: 1fr auto;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  #messages {
+    overflow-y: auto;
+    padding: 28px 32px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    scroll-behavior: smooth;
+  }
+  #messages::-webkit-scrollbar { width: 4px; }
+  #messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  /* Welcome */
+  #welcome {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 100%;
+    text-align: center;
+    pointer-events: none;
+  }
+  #welcome.hidden { display: none; }
+  #welcome-icon {
+    font-size: 36px;
+    margin-bottom: 4px;
+    opacity: 0.6;
+  }
+  #welcome-title {
+    font-size: 20px;
+    font-weight: 500;
+    color: var(--text);
+    letter-spacing: -0.03em;
+  }
+  #welcome-sub {
+    font-size: 13px;
+    color: var(--text-dim);
+    max-width: 280px;
+    line-height: 1.5;
+  }
+
+  /* Messages */
+  .msg { display: flex; flex-direction: column; gap: 4px; animation: slideUp 0.18s ease; }
+  @keyframes slideUp { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:none} }
+
+  .msg-label {
+    font-size: 11px;
+    color: var(--text-dim);
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    padding: 0 2px;
+  }
+  .msg.user .msg-label { color: var(--accent); }
+
+  .msg-content {
+    font-size: 14px;
+    line-height: 1.7;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding: 12px 16px;
+    background: var(--panel);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius-sm);
+  }
+  .msg.user .msg-content {
+    background: var(--user-bubble);
+    color: #fff;
+    border-color: var(--user-bubble);
+    align-self: flex-end;
+    max-width: 75%;
+    border-radius: var(--radius);
+    border-bottom-right-radius: 4px;
+  }
+
+  .msg-content code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #7c3aed;
+  }
+  .msg-content pre {
+    background: #1e1b18;
+    border-radius: var(--radius-sm);
+    padding: 14px 16px;
+    overflow-x: auto;
+    margin: 8px 0;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.6;
+    color: #d4c5b2;
+  }
+  .msg-content pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+  }
+
+  .cursor {
+    display: inline-block; width: 2px; height: 15px;
+    background: var(--accent); vertical-align: middle;
+    margin-left: 1px; border-radius: 1px;
+    animation: blink 1s step-end infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* ── INPUT ── */
+  #input-area {
+    padding: 16px 24px 20px;
+    background: var(--bg);
+  }
+
+  #input-box {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 8px 8px 8px 16px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.06);
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  #input-box:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 2px 12px rgba(37,99,235,0.12), 0 0 0 3px var(--accent-soft);
+  }
+
+  #user-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    resize: none;
+    max-height: 130px;
+    line-height: 1.55;
+    min-height: 24px;
+    padding: 4px 0;
+  }
+  #user-input::placeholder { color: var(--text-dim); }
+
+  #send-btn {
+    background: var(--accent);
+    border: none;
+    color: #fff;
+    width: 34px; height: 34px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s;
+    box-shadow: 0 1px 4px rgba(37,99,235,0.3);
+  }
+  #send-btn:hover:not(:disabled) { background: #1d4ed8; transform: scale(1.04); }
+  #send-btn:disabled { background: var(--border); box-shadow: none; cursor: default; transform: none; }
+  #send-btn svg { width: 15px; height: 15px; }
+
+  #input-hint {
+    font-size: 11px;
+    color: var(--text-dim);
+    text-align: center;
+    margin-top: 8px;
+    font-family: var(--font-mono);
+  }
+
+  /* ── THINK PANEL ── */
+  #think-panel {
+    display: grid;
+    grid-template-rows: 44px 1fr;
+    background: var(--think-bg);
+    border-left: 1px solid var(--think-border);
+    overflow: hidden;
+  }
+
+  #think-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--think-border);
+  }
+
+  #think-icon { font-size: 14px; }
+  #think-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--think-label);
+    letter-spacing: 0.01em;
+  }
+
+  #think-live {
+    margin-left: auto;
+    display: none;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--think-label);
+  }
+  #think-live.active { display: flex; }
+  #think-live-dot {
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--think-label);
+    animation: pulse 1s ease infinite;
+  }
+
+  #think-panel-inner { position: relative; overflow: hidden; }
+
+  #think-log {
+    overflow-y: auto;
+    padding: 14px 16px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.75;
+    color: var(--think-text);
+    white-space: pre-wrap;
+    word-break: break-word;
+    height: 100%;
+  }
+  #think-log::-webkit-scrollbar { width: 3px; }
+  #think-log::-webkit-scrollbar-thumb { background: var(--think-border); border-radius: 2px; }
+
+  .think-block { margin-bottom: 20px; }
+  .think-block-label {
+    font-size: 9px;
+    font-weight: 500;
+    color: #b45309;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .think-block-label::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--think-border);
+  }
+  .think-content { color: var(--think-text); opacity: 0.85; }
+
+  #think-empty {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    text-align: center;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #c4a775;
+    line-height: 1.6;
+  }
+  #think-empty .think-empty-icon { font-size: 22px; margin-bottom: 6px; opacity: 0.5; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- Header -->
+  <div id="header">
+    <div id="header-logo">Stack<span>.</span>ai</div>
+    <div id="header-divider"></div>
+    <select id="model-select"><option value="">loading models...</option></select>
+    <div id="header-right">
+      <button id="toggle-think" onclick="toggleThinkPanel()">💭 Reasoning</button>
+      <div id="status-pill">
+        <div id="status-dot"></div>
+        <span id="status-text">ready</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main -->
+  <div id="main">
+
+    <!-- Chat -->
+    <div id="chat-panel">
+      <div id="messages">
+        <div id="welcome">
+          <div id="welcome-icon">🤖</div>
+          <div id="welcome-title">Good evening.</div>
+          <div id="welcome-sub">Your local 35B model is running. Ask me anything.</div>
+        </div>
+      </div>
+      <div id="input-area">
+        <div id="input-box">
+          <textarea id="user-input" placeholder="Message your local AI..." rows="1"></textarea>
+          <button id="send-btn" onclick="sendMessage()">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 8h12M9 3l5 5-5 5"/>
+            </svg>
+          </button>
+        </div>
+        <div id="input-hint">Enter to send · Shift+Enter for new line</div>
+      </div>
+    </div>
+
+    <!-- Think Panel -->
+    <div id="think-panel">
+      <div id="think-header">
+        <span id="think-icon">💡</span>
+        <span id="think-title">Reasoning Trace</span>
+        <div id="think-live">
+          <div id="think-live-dot"></div>
+          <span>thinking...</span>
+        </div>
+      </div>
+      <div id="think-panel-inner">
+        <div id="think-log"></div>
+        <div id="think-empty">
+          <div class="think-empty-icon">🧠</div>
+          <div>Reasoning will appear here<br>when the model thinks out loud.</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const API = 'http://localhost:8012';
+let isGenerating = false;
+let thinkPanelOpen = true;
+let conversationHistory = [];
+
+// Textarea auto-resize
+const textarea = document.getElementById('user-input');
+textarea.addEventListener('input', () => {
+  textarea.style.height = 'auto';
+  textarea.style.height = Math.min(textarea.scrollHeight, 130) + 'px';
+});
+textarea.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!isGenerating) sendMessage(); }
+});
+
+// Load models
+async function loadModels() {
+  try {
+    const res = await fetch(`${API}/v1/models`);
+    const data = await res.json();
+    const sel = document.getElementById('model-select');
+    sel.innerHTML = '';
+    const models = data.data || data.models || [];
+    if (!models.length) { sel.innerHTML = '<option value="qwen3.5-35b">qwen3.5-35b</option>'; return; }
+    models.forEach(m => {
+      const id = m.id || m;
+      const opt = document.createElement('option');
+      opt.value = id; opt.textContent = id;
+      sel.appendChild(opt);
+    });
+  } catch {
+    document.getElementById('model-select').innerHTML = '<option value="qwen3.5-35b">qwen3.5-35b</option>';
+  }
+}
+
+function toggleThinkPanel() {
+  thinkPanelOpen = !thinkPanelOpen;
+  document.getElementById('main').classList.toggle('collapsed', !thinkPanelOpen);
+  document.getElementById('toggle-think').textContent = thinkPanelOpen ? '💭 Reasoning' : '💭 Show';
+}
+
+function setStatus(state) {
+  const pill = document.getElementById('status-pill');
+  const text = document.getElementById('status-text');
+  pill.className = state;
+  const labels = { idle: 'ready', thinking: 'thinking', generating: 'generating' };
+  text.textContent = labels[state] || 'ready';
+}
+
+function appendMsg(role, content) {
+  document.getElementById('welcome').classList.add('hidden');
+  const msgs = document.getElementById('messages');
+  const div = document.createElement('div');
+  div.className = `msg ${role}`;
+  div.innerHTML = `<div class="msg-label">${role === 'user' ? 'You' : 'Assistant'}</div><div class="msg-content"></div>`;
+  msgs.appendChild(div);
+  msgs.scrollTop = msgs.scrollHeight;
+  return div.querySelector('.msg-content');
+}
+
+function renderMarkdown(text) {
+  return text
+    .replace(/```(\w*)\n?([\s\S]*?)```/g, (_, l, c) => `<pre><code>${esc(c.trim())}</code></pre>`)
+    .replace(/`([^`]+)`/g, (_, c) => `<code>${esc(c)}</code>`)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+}
+function esc(t) { return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function newThinkBlock(label) {
+  const log = document.getElementById('think-log');
+  document.getElementById('think-empty').style.display = 'none';
+  const block = document.createElement('div');
+  block.className = 'think-block';
+  block.innerHTML = `<div class="think-block-label">${label}</div><div class="think-content"></div>`;
+  log.appendChild(block);
+  return block.querySelector('.think-content');
+}
+
+// Greet based on time
+function updateWelcome() {
+  const h = new Date().getHours();
+  const greet = h < 12 ? 'Good morning.' : h < 17 ? 'Good afternoon.' : 'Good evening.';
+  document.querySelector('#welcome #welcome-title').textContent = greet;
+}
+updateWelcome();
+
+async function sendMessage() {
+  const text = textarea.value.trim();
+  if (!text || isGenerating) return;
+  const model = document.getElementById('model-select').value || 'qwen3.5-35b';
+
+  const userEl = appendMsg('user', text);
+  userEl.textContent = text;
+  conversationHistory.push({ role: 'user', content: text });
+
+  textarea.value = ''; textarea.style.height = 'auto';
+  textarea.disabled = true;
+  document.getElementById('send-btn').disabled = true;
+  isGenerating = true;
+
+  const aiEl = appendMsg('assistant', '');
+  const cursor = document.createElement('span');
+  cursor.className = 'cursor';
+  aiEl.appendChild(cursor);
+
+  const turnNum = conversationHistory.filter(m => m.role === 'user').length;
+  const thinkContent = newThinkBlock(`Turn ${turnNum}`);
+  const thinkLive = document.getElementById('think-live');
+
+  let responseText = '', thinkText = '', buffer = '', inThink = false;
+  setStatus('generating');
+
+  try {
+    const res = await fetch(`${API}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, messages: conversationHistory, stream: true, temperature: 0.7 })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let sseBuf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += decoder.decode(value, { stream: true });
+      const lines = sseBuf.split('\n');
+      sseBuf = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const raw = line.slice(6).trim();
+        if (raw === '[DONE]') continue;
+        let chunk; try { chunk = JSON.parse(raw); } catch { continue; }
+        const delta = chunk?.choices?.[0]?.delta?.content ?? '';
+        if (!delta) continue;
+
+        buffer += delta;
+
+        while (buffer.length > 0) {
+          if (!inThink) {
+            const ts = buffer.indexOf('<think>');
+            if (ts === -1) {
+              const li = buffer.lastIndexOf('<');
+              if (li !== -1 && li > buffer.length - 8) {
+                const safe = buffer.slice(0, li);
+                if (safe) { responseText += safe; aiEl.innerHTML = renderMarkdown(responseText); aiEl.appendChild(cursor); }
+                buffer = buffer.slice(li); break;
+              } else { responseText += buffer; aiEl.innerHTML = renderMarkdown(responseText); aiEl.appendChild(cursor); buffer = ''; }
+            } else {
+              const before = buffer.slice(0, ts);
+              if (before) { responseText += before; aiEl.innerHTML = renderMarkdown(responseText); aiEl.appendChild(cursor); }
+              buffer = buffer.slice(ts + 7); inThink = true;
+              thinkLive.classList.add('active'); setStatus('thinking');
+            }
+          } else {
+            const te = buffer.indexOf('</think>');
+            if (te === -1) {
+              const li = buffer.lastIndexOf('<');
+              if (li !== -1 && li > buffer.length - 9) {
+                const safe = buffer.slice(0, li);
+                if (safe) { thinkText += safe; thinkContent.textContent = thinkText; document.getElementById('think-log').scrollTop = 9999; }
+                buffer = buffer.slice(li); break;
+              } else { thinkText += buffer; thinkContent.textContent = thinkText; document.getElementById('think-log').scrollTop = 9999; buffer = ''; }
+            } else {
+              thinkText += buffer.slice(0, te);
+              thinkContent.textContent = thinkText;
+              buffer = buffer.slice(te + 8); inThink = false;
+              thinkLive.classList.remove('active'); setStatus('generating');
+              document.getElementById('think-log').scrollTop = 9999;
+            }
+          }
+        }
+        document.getElementById('messages').scrollTop = 9999;
+      }
+    }
+
+    if (buffer) { if (inThink) { thinkText += buffer; thinkContent.textContent = thinkText; } else { responseText += buffer; } }
+    aiEl.innerHTML = renderMarkdown(responseText) || '<em style="color:var(--text-dim)">[empty response]</em>';
+    conversationHistory.push({ role: 'assistant', content: responseText });
+    thinkLive.classList.remove('active');
+
+  } catch (err) {
+    aiEl.innerHTML = `<span style="color:#dc2626">⚠ ${err.message}<br><small>Make sure Krasis is running on port 8012.</small></span>`;
+  } finally {
+    isGenerating = false;
+    textarea.disabled = false;
+    document.getElementById('send-btn').disabled = false;
+    textarea.focus();
+    setStatus('idle');
+    document.getElementById('messages').scrollTop = 9999;
+  }
+}
+
+loadModels();
+textarea.focus();
+</script>
+</body>
+</html>

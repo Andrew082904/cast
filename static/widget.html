@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STACK</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg:      #080a0d;
+  --surface: #0d1017;
+  --border:  #181d26;
+  --amber:   #e07b10;
+  --amber-b: #ffaa40;
+  --amber-d: rgba(224,123,16,0.08);
+  --green:   #00e676;
+  --red:     #ff4040;
+  --text:    #b8c0ce;
+  --dim:     #3a4455;
+  --font:    'Cascadia Code', 'Consolas', 'Courier New', monospace;
+}
+
+html, body {
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 12px;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* ── Title bar ─────────────────────────────────────────── */
+#titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  height: 32px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+  app-region: drag;
+  flex-shrink: 0;
+}
+
+#titlebar .logo {
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 3px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#titlebar .logo::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 6px var(--amber);
+  transition: background 0.4s, box-shadow 0.4s;
+}
+
+#titlebar .logo.ready::before {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+#titlebar .logo.booting::before {
+  animation: pulse 1.2s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.3; }
+  50%       { opacity: 1; }
+}
+
+#titlebar .controls {
+  display: flex;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+#titlebar button {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--dim);
+  border-radius: 3px;
+  cursor: pointer;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+#titlebar button:hover { border-color: var(--amber); color: var(--amber); }
+#titlebar button.close:hover { border-color: var(--red); color: var(--red); }
+
+/* ── Agent badge ────────────────────────────────────────── */
+#agent-bar {
+  padding: 4px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--dim);
+  flex-shrink: 0;
+  min-height: 22px;
+}
+
+#agent-badge {
+  color: var(--amber);
+  letter-spacing: 1px;
+}
+
+/* ── Chat area ──────────────────────────────────────────── */
+#chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+#chat::-webkit-scrollbar { width: 3px; }
+#chat::-webkit-scrollbar-track { background: transparent; }
+#chat::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: fadein 0.2s ease;
+}
+
+@keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+.msg .label {
+  font-size: 9px;
+  letter-spacing: 1px;
+  font-weight: 500;
+}
+
+.msg.user .label { color: var(--dim); }
+.msg.ai .label   { color: var(--amber); }
+
+.msg .bubble {
+  padding: 7px 9px;
+  border-radius: 4px;
+  line-height: 1.5;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg.user .bubble {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  align-self: flex-end;
+  max-width: 90%;
+}
+
+.msg.ai .bubble {
+  background: var(--amber-d);
+  border: 1px solid rgba(224,123,16,0.15);
+  color: var(--text);
+  align-self: flex-start;
+  max-width: 95%;
+}
+
+.msg.ai .confidence {
+  font-size: 9px;
+  color: var(--dim);
+  padding: 0 2px;
+}
+
+/* ── Typing indicator ───────────────────────────────────── */
+.typing {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 8px 10px;
+}
+
+.typing span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--amber);
+  animation: bounce 1s infinite;
+}
+
+.typing span:nth-child(2) { animation-delay: 0.15s; }
+.typing span:nth-child(3) { animation-delay: 0.3s; }
+
+@keyframes bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
+/* ── Input area ─────────────────────────────────────────── */
+#input-area {
+  border-top: 1px solid var(--border);
+  padding: 8px;
+  background: var(--surface);
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+#input {
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 11.5px;
+  padding: 6px 8px;
+  resize: none;
+  outline: none;
+  max-height: 80px;
+  line-height: 1.5;
+  transition: border-color 0.15s;
+  user-select: text;
+}
+
+#input:focus { border-color: var(--amber); }
+#input::placeholder { color: var(--dim); }
+
+#send-btn {
+  width: 30px;
+  height: 30px;
+  background: var(--amber);
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.15s, opacity 0.15s;
+}
+
+#send-btn:hover { background: var(--amber-b); }
+#send-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+#send-btn svg { width: 14px; height: 14px; fill: #080a0d; }
+
+/* ── Layout ─────────────────────────────────────────────── */
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+</style>
+</head>
+<body>
+
+<div id="titlebar">
+  <span class="logo">STACK</span>
+  <div class="controls">
+    <button title="Minimize" onclick="pywebview.api.minimize()">&#x2013;</button>
+    <button class="close" title="Close" onclick="pywebview.api.close()">&#x2715;</button>
+  </div>
+</div>
+
+<div id="agent-bar">
+  <span id="agent-badge">IDLE</span>
+  <span id="agent-info"></span>
+</div>
+
+<div id="chat"></div>
+
+<div id="input-area">
+  <textarea id="input" rows="1" placeholder="Ask anything..."></textarea>
+  <button id="send-btn" onclick="send()">
+    <svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>
+  </button>
+</div>
+
+<script>
+const chat     = document.getElementById('chat');
+const input    = document.getElementById('input');
+const sendBtn  = document.getElementById('send-btn');
+const badge    = document.getElementById('agent-badge');
+const agentInfo = document.getElementById('agent-info');
+
+let busy = false;
+
+// Auto-resize textarea
+input.addEventListener('input', () => {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 80) + 'px';
+});
+
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    send();
+  }
+});
+
+function addMessage(role, text) {
+  const div = document.createElement('div');
+  div.className = `msg ${role}`;
+
+  const label = document.createElement('div');
+  label.className = 'label';
+  label.textContent = role === 'user' ? 'YOU' : 'AI';
+
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+
+  // Strip and display confidence line separately for AI
+  if (role === 'ai') {
+    const confMatch = text.match(/CONFIDENCE:\s*(high|medium|low)[^\n]*/i);
+    const cleanText = text.replace(/CONFIDENCE:\s*(high|medium|low)[^\n]*/gi, '').trim();
+    bubble.textContent = cleanText;
+
+    if (confMatch) {
+      const conf = document.createElement('div');
+      conf.className = 'confidence';
+      const level = confMatch[1].toLowerCase();
+      const color = level === 'high' ? '#00e676' : level === 'medium' ? '#e07b10' : '#ff4040';
+      conf.innerHTML = `<span style="color:${color}">● ${level}</span> confidence`;
+      div.append(label, bubble, conf);
+    } else {
+      div.append(label, bubble);
+    }
+  } else {
+    bubble.textContent = text;
+    div.append(label, bubble);
+  }
+
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return div;
+}
+
+function showTyping() {
+  const div = document.createElement('div');
+  div.className = 'msg ai';
+  div.id = 'typing-indicator';
+  div.innerHTML = '<div class="typing"><span></span><span></span><span></span></div>';
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function hideTyping() {
+  const t = document.getElementById('typing-indicator');
+  if (t) t.remove();
+}
+
+function setStatus(agentName) {
+  if (agentName) {
+    badge.textContent = agentName.toUpperCase();
+    badge.style.color = 'var(--amber-b)';
+    agentInfo.textContent = 'thinking...';
+  } else {
+    badge.textContent = 'IDLE';
+    badge.style.color = 'var(--amber)';
+    agentInfo.textContent = '';
+  }
+}
+
+function createStreamBubble() {
+  const div = document.createElement('div');
+  div.className = 'msg ai';
+  const label = document.createElement('div');
+  label.className = 'label';
+  label.textContent = 'AI';
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  div.append(label, bubble);
+  chat.appendChild(div);
+  chat.scrollTop = chat.scrollHeight;
+  return bubble;
+}
+
+async function send() {
+  const text = input.value.trim();
+  if (!text || busy) return;
+
+  busy = true;
+  sendBtn.disabled = true;
+  input.value = '';
+  input.style.height = 'auto';
+
+  addMessage('user', text);
+  setStatus('routing');
+  showTyping();
+
+  try {
+    const res = await fetch('http://localhost:8001/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let bubble = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split('\n\n');
+      buffer = parts.pop();
+
+      for (const part of parts) {
+        if (!part.startsWith('data: ')) continue;
+        try {
+          const data = JSON.parse(part.slice(6));
+          if (data.token) {
+            if (!bubble) { hideTyping(); bubble = createStreamBubble(); }
+            bubble.textContent += data.token;
+            chat.scrollTop = chat.scrollHeight;
+          }
+          if (data.done && !bubble) { hideTyping(); }
+          if (data.error) { hideTyping(); addMessage('ai', 'Error: ' + data.error); }
+        } catch (_) {}
+      }
+    }
+    setStatus(null);
+  } catch (err) {
+    hideTyping();
+    addMessage('ai', 'Could not reach backend. Is main.py running?');
+    setStatus(null);
+  }
+
+  busy = false;
+  sendBtn.disabled = false;
+  input.focus();
+}
+
+// Focus input on load
+window.addEventListener('load', () => {
+  input.focus();
+  startReadyPoll();
+});
+
+function startReadyPoll() {
+  const logo = document.querySelector('.logo');
+  logo.classList.add('booting');
+
+  const iv = setInterval(async () => {
+    try {
+      const r = await fetch('http://localhost:8001/ready');
+      const d = await r.json();
+      if (d.ready) {
+        logo.classList.remove('booting');
+        logo.classList.add('ready');
+        clearInterval(iv);
+      }
+    } catch (_) {}
+  }, 2000);
+}
+</script>
+</body>
+</html>

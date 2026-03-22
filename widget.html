@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stack Widget</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Geist+Mono:wght@300;400;500&family=Geist:wght@300;400;500;600&display=swap');
+
+  :root {
+    --bg: #ffffff;
+    --surface: #f8f7f5;
+    --surface2: #f0ede8;
+    --border: rgba(0,0,0,0.1);
+    --border-strong: rgba(0,0,0,0.16);
+    --text: #1a1714;
+    --text-mid: #6b6560;
+    --text-dim: #a09890;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --think-bg: #fffbeb;
+    --think-border: #fde68a;
+    --think-text: #78350f;
+    --think-label: #d97706;
+    --shadow: 0 8px 32px rgba(0,0,0,0.12), 0 2px 8px rgba(0,0,0,0.08);
+    --font-sans: 'Geist', system-ui, sans-serif;
+    --font-mono: 'Geist Mono', monospace;
+    --radius: 20px;
+    --widget-w: 360px;
+    --widget-h-collapsed: 52px;
+    --widget-h-expanded: 520px;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html, body {
+    background: transparent;
+    overflow: hidden;
+    font-family: var(--font-sans);
+  }
+
+  /* ── WIDGET SHELL ── */
+  #widget {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    width: var(--widget-w);
+    height: var(--widget-h-collapsed);
+    background: var(--bg);
+    border-radius: var(--radius);
+    border: 1.5px solid var(--border-strong);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: height 0.3s cubic-bezier(0.4,0,0.2,1),
+                border-color 0.2s;
+    cursor: default;
+    user-select: none;
+  }
+  #widget.expanded { height: var(--widget-h-expanded); }
+  #widget:hover { border-color: rgba(0,0,0,0.22); }
+
+  /* Gradient border glow effect */
+  #widget::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: calc(var(--radius) + 1px);
+    padding: 1.5px;
+    background: linear-gradient(135deg, #e0e7ff, #bfdbfe, #ddd6fe, #fce7f3);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+    z-index: 0;
+  }
+  #widget.expanded::before { opacity: 1; }
+
+  /* ── HEADER BAR ── */
+  #bar {
+    height: 52px;
+    min-height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+    cursor: pointer;
+    position: relative;
+    z-index: 1;
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.2s;
+  }
+  #widget.expanded #bar { border-bottom-color: var(--border); }
+
+  #bar-icon {
+    width: 28px; height: 28px;
+    border-radius: 8px;
+    background: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(37,99,235,0.35);
+  }
+
+  #bar-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+
+  #bar-status {
+    font-size: 11px;
+    color: var(--text-dim);
+    font-family: var(--font-mono);
+    flex: 1;
+  }
+
+  #bar-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+
+  #status-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: #22c55e;
+    box-shadow: 0 0 0 2px rgba(34,197,94,0.2);
+    flex-shrink: 0;
+  }
+  #status-dot.thinking { background: var(--think-label); box-shadow: 0 0 0 2px rgba(217,119,6,0.2); animation: pulse 1s ease infinite; }
+  #status-dot.generating { background: var(--accent); box-shadow: 0 0 0 2px rgba(37,99,235,0.2); animation: pulse 0.8s ease infinite; }
+  @keyframes pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(0.7)} }
+
+  #expand-btn {
+    width: 22px; height: 22px;
+    border-radius: 6px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 10px;
+    color: var(--text-mid);
+    transition: all 0.15s;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  #expand-btn:hover { background: var(--surface); border-color: var(--border-strong); }
+
+  /* ── BODY ── */
+  #body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    overflow: hidden;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* ── MESSAGES ── */
+  #messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    scroll-behavior: smooth;
+  }
+  #messages::-webkit-scrollbar { width: 3px; }
+  #messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+  #welcome-msg {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+    gap: 6px;
+    text-align: center;
+  }
+  #welcome-msg.hidden { display: none; }
+  #welcome-msg .w-icon { font-size: 28px; margin-bottom: 4px; }
+  #welcome-msg .w-title { font-size: 14px; font-weight: 600; color: var(--text); letter-spacing: -0.02em; }
+  #welcome-msg .w-sub { font-size: 11.5px; color: var(--text-dim); line-height: 1.5; }
+
+  /* Message bubbles */
+  .msg { display: flex; flex-direction: column; gap: 4px; animation: fadeUp 0.18s ease; }
+  @keyframes fadeUp { from{opacity:0;transform:translateY(5px)} to{opacity:1;transform:none} }
+
+  .msg-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 2px;
+  }
+  .msg-avatar {
+    width: 16px; height: 16px;
+    border-radius: 4px;
+    font-size: 9px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+    font-weight: 600;
+  }
+  .msg.user .msg-avatar { background: var(--accent); color: #fff; }
+  .msg.assistant .msg-avatar { background: var(--surface2); color: var(--text-mid); border: 1px solid var(--border); }
+  .msg-name { font-size: 11px; font-weight: 500; color: var(--text-mid); }
+
+  .msg-bubble {
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+    padding: 9px 12px;
+    border-radius: 12px;
+    border-bottom-left-radius: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    max-width: 100%;
+  }
+  .msg.user .msg-bubble {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+    border-radius: 12px;
+    border-bottom-right-radius: 4px;
+    align-self: flex-end;
+  }
+  .msg-bubble code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: rgba(0,0,0,0.06);
+    padding: 1px 4px;
+    border-radius: 3px;
+  }
+  .msg.user .msg-bubble code { background: rgba(255,255,255,0.2); }
+
+  /* ── THINK DROPDOWN ── */
+  .think-toggle {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 6px;
+    margin-top: 2px;
+    cursor: pointer;
+    border-radius: 6px;
+    width: fit-content;
+    font-size: 11px;
+    color: var(--think-label);
+    font-family: var(--font-mono);
+    background: var(--think-bg);
+    border: 1px solid var(--think-border);
+    user-select: none;
+    transition: all 0.15s;
+  }
+  .think-toggle:hover { background: #fef3c7; }
+  .think-toggle .think-chevron { font-size: 8px; transition: transform 0.2s; }
+  .think-toggle.open .think-chevron { transform: rotate(90deg); }
+
+  .think-drawer {
+    display: none;
+    margin-top: 4px;
+    padding: 10px 12px;
+    background: var(--think-bg);
+    border: 1px solid var(--think-border);
+    border-radius: 10px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.7;
+    color: var(--think-text);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 160px;
+    overflow-y: auto;
+    animation: slideDown 0.18s ease;
+  }
+  .think-drawer::-webkit-scrollbar { width: 2px; }
+  .think-drawer::-webkit-scrollbar-thumb { background: var(--think-border); }
+  .think-drawer.open { display: block; }
+  @keyframes slideDown { from{opacity:0;transform:translateY(-6px)} to{opacity:1;transform:none} }
+
+  /* Live think indicator (streaming) */
+  .think-live-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--think-label);
+    padding: 2px 6px;
+    background: var(--think-bg);
+    border: 1px solid var(--think-border);
+    border-radius: 10px;
+    animation: pulse-soft 1s ease infinite;
+  }
+  @keyframes pulse-soft { 0%,100%{opacity:1} 50%{opacity:0.5} }
+  .think-live-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--think-label); }
+
+  .cursor {
+    display: inline-block; width: 2px; height: 13px;
+    background: var(--accent); vertical-align: middle;
+    margin-left: 1px; border-radius: 1px;
+    animation: blink 1s step-end infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* ── INPUT ── */
+  #input-area {
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    align-items: flex-end;
+    background: var(--bg);
+  }
+
+  #input-wrap {
+    flex: 1;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    transition: border-color 0.15s, box-shadow 0.15s;
+    overflow: hidden;
+  }
+  #input-wrap:focus-within {
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  #user-input {
+    width: 100%;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    padding: 8px 12px;
+    resize: none;
+    max-height: 90px;
+    line-height: 1.5;
+    min-height: 36px;
+  }
+  #user-input::placeholder { color: var(--text-dim); }
+
+  #send-btn {
+    background: var(--accent);
+    border: none;
+    color: #fff;
+    width: 32px; height: 32px;
+    border-radius: 10px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s;
+    box-shadow: 0 2px 6px rgba(37,99,235,0.3);
+  }
+  #send-btn:hover:not(:disabled) { background: #1d4ed8; transform: scale(1.06); }
+  #send-btn:disabled { background: var(--surface2); box-shadow: none; cursor: default; transform: none; }
+  #send-btn svg { width: 13px; height: 13px; }
+
+  /* ── MODEL SELECTOR (small) ── */
+  #model-row {
+    display: flex;
+    align-items: center;
+    padding: 6px 14px 0;
+    gap: 6px;
+  }
+  #model-label { font-size: 10px; color: var(--text-dim); font-family: var(--font-mono); }
+  #model-select {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text-mid);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    outline: none;
+    cursor: pointer;
+  }
+  #model-select option { background: #fff; }
+</style>
+</head>
+<body>
+<div id="widget">
+
+  <!-- Header bar (click to expand) -->
+  <div id="bar" onclick="toggleExpand()">
+    <div id="bar-icon">🤖</div>
+    <div>
+      <div id="bar-title">Stack AI</div>
+      <div id="bar-status" id="bar-status">local · ready</div>
+    </div>
+    <div id="bar-right">
+      <div id="status-dot"></div>
+      <div id="expand-btn">▲</div>
+    </div>
+  </div>
+
+  <!-- Expandable body -->
+  <div id="body">
+    <div id="model-row">
+      <span id="model-label">model:</span>
+      <select id="model-select"><option value="qwen3.5-35b">qwen3.5-35b</option></select>
+    </div>
+
+    <div id="messages">
+      <div id="welcome-msg">
+        <div class="w-icon">✨</div>
+        <div class="w-title">Stack is running locally</div>
+        <div class="w-sub">35B · no cloud · no limits</div>
+      </div>
+    </div>
+
+    <div id="input-area">
+      <div id="input-wrap">
+        <textarea id="user-input" placeholder="Ask anything..." rows="1"></textarea>
+      </div>
+      <button id="send-btn" onclick="sendMessage()">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 8h12M9 3l5 5-5 5"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<script>
+const API = 'http://localhost:8012';
+let expanded = false;
+let isGenerating = false;
+let history = [];
+
+// Auto-resize textarea
+const ta = document.getElementById('user-input');
+ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 90) + 'px'; });
+ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!isGenerating) sendMessage(); } });
+
+function toggleExpand() {
+  expanded = !expanded;
+  document.getElementById('widget').classList.toggle('expanded', expanded);
+  document.getElementById('expand-btn').textContent = expanded ? '▼' : '▲';
+  // Resize native window if running inside pywebview
+  if (window.pywebview) {
+    const h = expanded ? 520 : 62;
+    window.pywebview.api.resize_window(h);
+  }
+  if (expanded) ta.focus();
+}
+
+function setStatus(state) {
+  const dot = document.getElementById('status-dot');
+  const bar = document.getElementById('bar-status');
+  dot.className = state;
+  const map = { idle: 'local · ready', thinking: 'thinking...', generating: 'generating...' };
+  bar.textContent = map[state] || 'local · ready';
+}
+
+// Load models
+async function loadModels() {
+  try {
+    const res = await fetch(`${API}/v1/models`);
+    const data = await res.json();
+    const sel = document.getElementById('model-select');
+    const models = data.data || [];
+    if (!models.length) return;
+    sel.innerHTML = '';
+    models.forEach(m => {
+      const o = document.createElement('option');
+      o.value = m.id; o.textContent = m.id; sel.appendChild(o);
+    });
+  } catch {}
+}
+
+function esc(t) { return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function md(text) {
+  return text
+    .replace(/```[\s\S]*?```/g, m => `<pre style="background:#f0ede8;padding:8px;border-radius:6px;font-size:11px;overflow-x:auto;margin:4px 0"><code>${esc(m.replace(/```\w*\n?/g,'').trim())}</code></pre>`)
+    .replace(/`([^`]+)`/g, (_,c) => `<code>${esc(c)}</code>`)
+    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/\*([^*]+)\*/g,'<em>$1</em>');
+}
+
+function addMsg(role, initialText) {
+  document.getElementById('welcome-msg').classList.add('hidden');
+  const msgs = document.getElementById('messages');
+  const wrap = document.createElement('div');
+  wrap.className = `msg ${role}`;
+
+  const avatarChar = role === 'user' ? 'Y' : 'AI';
+  const name = role === 'user' ? 'You' : 'Assistant';
+
+  wrap.innerHTML = `
+    <div class="msg-header">
+      <div class="msg-avatar">${avatarChar}</div>
+      <div class="msg-name">${name}</div>
+    </div>
+    <div class="msg-bubble"></div>
+  `;
+  msgs.appendChild(wrap);
+  msgs.scrollTop = msgs.scrollHeight;
+  return wrap.querySelector('.msg-bubble');
+}
+
+function addThinkSection(bubble) {
+  // Creates the think toggle + drawer below the bubble
+  const toggle = document.createElement('div');
+  toggle.className = 'think-toggle';
+  toggle.innerHTML = `<span class="think-chevron">▶</span> <span class="think-label">reasoning</span>`;
+
+  const drawer = document.createElement('div');
+  drawer.className = 'think-drawer';
+
+  const parent = bubble.parentElement;
+  parent.appendChild(toggle);
+  parent.appendChild(drawer);
+
+  toggle.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggle.classList.toggle('open');
+    drawer.classList.toggle('open');
+  });
+
+  return { toggle, drawer };
+}
+
+async function sendMessage() {
+  const text = ta.value.trim();
+  if (!text || isGenerating) return;
+  const model = document.getElementById('model-select').value || 'qwen3.5-35b';
+
+  const userBubble = addMsg('user', text);
+  userBubble.textContent = text;
+  history.push({ role: 'user', content: text });
+
+  ta.value = ''; ta.style.height = 'auto';
+  ta.disabled = true;
+  document.getElementById('send-btn').disabled = true;
+  isGenerating = true;
+
+  const aiBubble = addMsg('assistant', '');
+  const cursor = document.createElement('span');
+  cursor.className = 'cursor';
+  aiBubble.appendChild(cursor);
+
+  // Add think section
+  const { toggle, drawer } = addThinkSection(aiBubble);
+
+  // Live badge inside drawer while streaming
+  const liveBadge = document.createElement('div');
+  liveBadge.className = 'think-live-badge';
+  liveBadge.innerHTML = `<div class="think-live-dot"></div> thinking...`;
+  drawer.appendChild(liveBadge);
+
+  let responseText = '', thinkText = '', buffer = '', inThink = false;
+  let hasThought = false;
+  setStatus('generating');
+
+  try {
+    const res = await fetch(`${API}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, messages: history, stream: true, temperature: 0.7 })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let sseBuf = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      sseBuf += dec.decode(value, { stream: true });
+      const lines = sseBuf.split('\n');
+      sseBuf = lines.pop();
+
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const raw = line.slice(6).trim();
+        if (raw === '[DONE]') continue;
+        let chunk; try { chunk = JSON.parse(raw); } catch { continue; }
+        const delta = chunk?.choices?.[0]?.delta?.content ?? '';
+        if (!delta) continue;
+
+        buffer += delta;
+
+        while (buffer.length > 0) {
+          if (!inThink) {
+            const ts = buffer.indexOf('<think>');
+            if (ts === -1) {
+              const li = buffer.lastIndexOf('<');
+              if (li !== -1 && li > buffer.length - 8) {
+                const safe = buffer.slice(0, li);
+                if (safe) { responseText += safe; aiBubble.innerHTML = md(responseText); aiBubble.appendChild(cursor); }
+                buffer = buffer.slice(li); break;
+              } else { responseText += buffer; aiBubble.innerHTML = md(responseText); aiBubble.appendChild(cursor); buffer = ''; }
+            } else {
+              if (ts > 0) { responseText += buffer.slice(0, ts); aiBubble.innerHTML = md(responseText); aiBubble.appendChild(cursor); }
+              buffer = buffer.slice(ts + 7); inThink = true; hasThought = true;
+              setStatus('thinking');
+              // Auto-open drawer when thinking starts
+              toggle.classList.add('open'); drawer.classList.add('open');
+            }
+          } else {
+            const te = buffer.indexOf('</think>');
+            if (te === -1) {
+              const li = buffer.lastIndexOf('<');
+              if (li !== -1 && li > buffer.length - 9) {
+                const safe = buffer.slice(0, li);
+                if (safe) { thinkText += safe; updateDrawer(drawer, thinkText, liveBadge, true); }
+                buffer = buffer.slice(li); break;
+              } else { thinkText += buffer; updateDrawer(drawer, thinkText, liveBadge, true); buffer = ''; }
+            } else {
+              thinkText += buffer.slice(0, te);
+              updateDrawer(drawer, thinkText, liveBadge, false);
+              buffer = buffer.slice(te + 8); inThink = false;
+              setStatus('generating');
+            }
+          }
+        }
+        document.getElementById('messages').scrollTop = 9999;
+      }
+    }
+
+    if (buffer) { if (inThink) { thinkText += buffer; } else { responseText += buffer; } }
+    aiBubble.innerHTML = md(responseText) || '<em style="color:var(--text-dim)">...</em>';
+
+    if (!hasThought) { toggle.remove(); drawer.remove(); } // no thinking — hide the section
+    else {
+      updateDrawer(drawer, thinkText, liveBadge, false);
+      // Collapse after done
+      toggle.classList.remove('open'); drawer.classList.remove('open');
+      const wordCount = thinkText.split(/\s+/).length;
+      toggle.querySelector('.think-label').textContent = `reasoning · ${wordCount} words`;
+    }
+
+    history.push({ role: 'assistant', content: responseText });
+
+  } catch (err) {
+    aiBubble.innerHTML = `<span style="color:#dc2626">⚠ ${err.message}</span>`;
+    toggle.remove(); drawer.remove();
+  } finally {
+    isGenerating = false;
+    ta.disabled = false;
+    document.getElementById('send-btn').disabled = false;
+    ta.focus();
+    setStatus('idle');
+    document.getElementById('messages').scrollTop = 9999;
+  }
+}
+
+function updateDrawer(drawer, text, badge, streaming) {
+  // Remove live badge, add text node
+  if (badge.parentElement) badge.remove();
+  let textEl = drawer.querySelector('.think-text');
+  if (!textEl) { textEl = document.createElement('div'); textEl.className = 'think-text'; drawer.appendChild(textEl); }
+  textEl.textContent = text;
+  if (streaming) drawer.appendChild(badge);
+  drawer.scrollTop = drawer.scrollHeight;
+}
+
+loadModels();
+</script>
+</body>
+</html>
