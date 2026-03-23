@@ -71,8 +71,9 @@ def _is_meta_analysis(text: str) -> bool:
 
 
 def _is_prompt_echo(text: str) -> bool:
-    """Detect if the model is echoing the system prompt instead of answering."""
+    """Detect if the model is echoing/riffing on the system prompt instead of answering."""
     lower = text.lower()
+    # Direct system prompt echoes
     echo_phrases = [
         "you are a helpful assistant",
         "you are an ai assistant",
@@ -83,12 +84,49 @@ def _is_prompt_echo(text: str) -> bool:
         "not the cloud",
     ]
     hits = sum(1 for p in echo_phrases if p in lower)
-    return hits >= 2
+    if hits >= 2:
+        return True
+    # Model generating a role description instead of answering
+    expert_count = lower.count("you are an expert")
+    if expert_count >= 3:
+        return True
+    role_count = lower.count("you are a")
+    if role_count >= 4:
+        return True
+    return False
 
 
-def _is_bad_output(text: str) -> bool:
+def _is_input_echo(text: str, instruction: str) -> bool:
+    """Detect if model just parroted the user's input back."""
+    if not instruction or len(instruction) < 10:
+        return False
+    # Check if response is mostly the input repeated
+    text_lower = text.strip().lower()
+    inst_lower = instruction.strip().lower()
+    if text_lower == inst_lower:
+        return True
+    # Check if the input appears as a large fraction of the output
+    if inst_lower in text_lower and len(text_lower) < len(inst_lower) * 1.5:
+        return True
+    return False
+
+
+def _is_history_repeat(text: str, history: list = None) -> bool:
+    """Detect if model is repeating a previous response from conversation history."""
+    if not history or len(text) < 50:
+        return False
+    text_stripped = text.strip()
+    for msg in history:
+        if msg.get("role") == "assistant" and msg.get("content", "").strip() == text_stripped:
+            return True
+    return False
+
+
+def _is_bad_output(text: str, instruction: str = "", history: list = None) -> bool:
     """Combined check for all known failure modes."""
-    return _is_degenerate(text) or _is_meta_analysis(text) or _is_prompt_echo(text)
+    return (_is_degenerate(text) or _is_meta_analysis(text)
+            or _is_prompt_echo(text) or _is_input_echo(text, instruction)
+            or _is_history_repeat(text, history))
 
 
 def _extract_thinking(text: str) -> str:
@@ -106,8 +144,8 @@ def _is_degenerate(text: str) -> bool:
     words = text.split()
     if len(words) < 10:
         return False
-    # Check if any single token is >60% of the output
     from collections import Counter
+    # Check if any single token is >50% of the output
     counts = Counter(words)
     most_common_word, most_common_count = counts.most_common(1)[0]
     if most_common_count / len(words) > 0.5:
@@ -118,6 +156,21 @@ def _is_degenerate(text: str) -> bool:
         unique_lines = set(lines)
         if len(unique_lines) <= 2:
             return True
+    # Check for repeating phrase patterns (e.g. "You are an expert in the field of X")
+    # Extract 5-word prefixes from each sentence and look for repeats
+    sentences = re.split(r'[.!\n]', text)
+    sentences = [s.strip() for s in sentences if len(s.strip()) > 10]
+    if len(sentences) >= 5:
+        prefixes = []
+        for s in sentences:
+            w = s.split()[:5]
+            if len(w) >= 4:
+                prefixes.append(" ".join(w).lower())
+        if prefixes:
+            prefix_counts = Counter(prefixes)
+            top_prefix, top_count = prefix_counts.most_common(1)[0]
+            if top_count >= 4:
+                return True
     return False
 
 
@@ -142,6 +195,8 @@ def _truncate_repetition(text: str) -> str:
 
 # ── Krasis API call ──────────────────────────────────────────────────────────
 
+THINK_TOKEN_BUDGET = 1024  # max thinking tokens before we abort and use what we have
+
 async def krasis_chat(
     messages: list,
     timeout: int = 600,
@@ -149,10 +204,11 @@ async def krasis_chat(
     temperature: float = None,
     strip_thinking: bool = True,
 ) -> str:
+    """Stream response from Krasis, capping thinking tokens at THINK_TOKEN_BUDGET."""
     payload = {
         "model": KRASIS_MODEL,
         "messages": messages,
-        "stream": False,
+        "stream": True,
         "max_tokens": max_tokens,
         **SAMPLING_PARAMS,
     }
@@ -161,19 +217,59 @@ async def krasis_chat(
 
     async with httpx.AsyncClient(timeout=timeout) as client:
         try:
-            resp = await client.post(f"{KRASIS_URL}/chat/completions", json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            raw = data["choices"][0]["message"]["content"]
+            chunks = []
+            in_think = False
+            think_tokens = 0
+            async with client.stream("POST", f"{KRASIS_URL}/chat/completions", json=payload) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    data_str = line[6:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        data = json.loads(data_str)
+                        delta = data["choices"][0].get("delta", {})
+                        token = delta.get("content", "")
+                        if not token:
+                            continue
+                    except (json.JSONDecodeError, KeyError, IndexError):
+                        continue
+
+                    chunks.append(token)
+                    full = "".join(chunks)
+                    total_tokens = len(chunks)
+
+                    # Log first few tokens to debug thinking detection
+                    if total_tokens <= 3:
+                        log.info(f"Token {total_tokens}: {repr(token)}")
+
+                    # Track thinking state
+                    if "<think>" in full and "</think>" not in full:
+                        if not in_think:
+                            log.info("Entered <think> block")
+                        in_think = True
+                    if "</think>" in full:
+                        if in_think:
+                            log.info(f"Exited </think> after {think_tokens} thinking tokens")
+                        in_think = False
+
+                    if in_think:
+                        think_tokens += 1
+                        if think_tokens >= THINK_TOKEN_BUDGET:
+                            log.warning("Thinking token budget (%d) exceeded, aborting stream", THINK_TOKEN_BUDGET)
+                            break
+
+                    # Log progress every 500 tokens
+                    if total_tokens % 500 == 0:
+                        log.info(f"Stream progress: {total_tokens} total, {think_tokens} thinking, in_think={in_think}")
+
+            raw = "".join(chunks)
+            # If we aborted mid-think, close the tag so stripping works
+            if in_think and "<think>" in raw and "</think>" not in raw:
+                raw += "</think>"
             text = _strip_think_tags(raw) if strip_thinking else raw
-
-            # Detect and fix degenerate output
-            if _is_degenerate(text):
-                log.warning("Degenerate output detected, truncating")
-                text = _truncate_repetition(text)
-                if not text or _is_degenerate(text):
-                    return "I got stuck in a loop there. Could you rephrase that?"
-
             return text
         except httpx.HTTPStatusError as e:
             return f"API error: {e.response.status_code} - {e.response.reason_phrase}"
@@ -226,28 +322,67 @@ def needs_deep_thinking(text: str) -> bool:
     return bool(_DEEP_RE.search(text))
 
 
+# ── History flattening ────────────────────────────────────────────────────────
+
+def _flatten_history(history: list, max_turns: int = 3) -> str:
+    """Flatten recent chat history into a single text block for context.
+    The INT4 model handles a single user message much better than multi-turn chat.
+    """
+    if not history:
+        return ""
+    # Take last N exchanges (user+assistant pairs)
+    recent = history[-(max_turns * 2):]
+    lines = []
+    for msg in recent:
+        role = "You" if msg["role"] == "assistant" else "User"
+        lines.append(f"{role}: {msg['content']}")
+    return "\n".join(lines)
+
+
 # ── Single agent call (fast path) ───────────────────────────────────────────
 
 async def call_agent(instruction: str, context: str = "", history: list = None) -> str:
-    user_msg = f"{context}\n\n{instruction}".strip() if context else instruction
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    if history:
-        messages.extend(history)
-    messages.append({"role": "user", "content": user_msg})
-    log.info(f"Sending {len(messages)} messages, ~{sum(len(m['content']) for m in messages)} chars")
-    result = await krasis_chat(messages)
+    # Strategy: use assistant prefill (</think>) to skip the model's infinite thinking loop.
+    # This forces it to answer immediately. Fall back to system prompt path only if needed.
+
+    # Build context for the question
+    parts = []
+    conv_context = _flatten_history(history)
+    if conv_context:
+        parts.append(f"Previous conversation:\n{conv_context}\n")
+    parts.append(f"Question: {instruction}")
+    user_msg = "\n".join(parts)
+
+    # Primary path: use </think> prefill to skip infinite thinking loop.
+    # This exact format produced 3435 chars of real content in testing.
+    force_messages = [
+        {"role": "user", "content": user_msg},
+        {"role": "assistant", "content": "</think>\n"},
+    ]
+    log.info(f"Sending prefilled prompt, ~{len(user_msg)} chars")
+    result = await krasis_chat(force_messages, max_tokens=1200)
     log.info(f"Response: {len(result)} chars")
 
-    # If output is bad (meta-analysis, prompt echo, degenerate), retry bare
-    if _is_bad_output(result):
-        log.warning(f"Bad output detected ({len(result)} chars), retrying with Q&A format")
-        qa_messages = [
-            {"role": "user", "content": "Answer this question directly and concisely:\n\n" + instruction},
-        ]
-        result = await krasis_chat(qa_messages, max_tokens=1200)
-        if _is_bad_output(result):
-            log.warning("Retry also failed, returning fallback")
-            return "I'm having trouble with that one. Could you rephrase?"
+    # Only reject truly degenerate output (loops, prompt echoes)
+    if result.strip() and not _is_degenerate(result) and not _is_prompt_echo(result) and not _is_input_echo(result, instruction):
+        return result
+
+    if result.strip():
+        log.warning(f"Bad output from prefill path ({len(result)} chars), retrying with system prompt")
+    else:
+        log.warning("Empty response from prefill path, retrying with system prompt")
+
+    # Retry: add system prompt context
+    retry_messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": f"Answer this directly: {instruction}"},
+        {"role": "assistant", "content": "</think>\n"},
+    ]
+    result = await krasis_chat(retry_messages, max_tokens=1200)
+    log.info(f"Retry response: {len(result)} chars")
+
+    if not result.strip() or _is_degenerate(result):
+        return "I'm having trouble with that one. Could you rephrase?"
 
     return result
 
@@ -255,13 +390,21 @@ async def call_agent(instruction: str, context: str = "", history: list = None) 
 async def call_agent_streaming(instruction: str, context: str = "", history: list = None):
     """
     Generator version of call_agent for streaming responses.
-    Yields tokens as they come, with meta-analysis detection + retry built in.
+    Yields tokens as they come, with bad output detection + retry built in.
     """
-    user_msg = f"{context}\n\n{instruction}".strip() if context else instruction
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    if history:
-        messages.extend(history)
-    messages.append({"role": "user", "content": user_msg})
+    # Flatten history into user message — same approach as call_agent
+    parts = []
+    conv_context = _flatten_history(history)
+    if conv_context:
+        parts.append(f"Conversation so far:\n{conv_context}\n")
+    if context:
+        parts.append(context)
+    parts.append(instruction)
+    user_msg = "\n".join(parts)
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_msg},
+    ]
 
     payload = get_streaming_payload(messages)
     full_response = ""
@@ -293,7 +436,7 @@ async def call_agent_streaming(instruction: str, context: str = "", history: lis
                             if not buffer_flushed:
                                 buffer += token
                                 if len(buffer) >= 100:
-                                    if _is_bad_output(buffer):
+                                    if _is_bad_output(buffer, instruction, history):
                                         log.warning("Bad output in buffer, aborting")
                                         aborted = True
                                         break
@@ -304,7 +447,7 @@ async def call_agent_streaming(instruction: str, context: str = "", history: lis
                         except (json.JSONDecodeError, KeyError):
                             pass
         if not buffer_flushed and buffer and not aborted:
-            if _is_bad_output(buffer):
+            if _is_bad_output(buffer, instruction, history):
                 aborted = True
             else:
                 yield {"type": "token", "data": buffer}
@@ -316,12 +459,19 @@ async def call_agent_streaming(instruction: str, context: str = "", history: lis
     full_response = _strip_think_tags(full_response)
 
     # Retry on any bad output
-    if aborted or _is_bad_output(full_response):
+    if aborted or _is_bad_output(full_response, instruction, history):
         log.warning("Bad output detected, retrying with Q&A format")
-        qa_messages = [{"role": "user", "content": "Answer this question directly and concisely:\n\n" + instruction}]
+        retry_prompt = "Answer this question directly and concisely:\n\n"
+        if history and len(history) >= 2:
+            last_user = history[-2].get("content", "") if history[-2].get("role") == "user" else ""
+            last_asst = history[-1].get("content", "") if history[-1].get("role") == "assistant" else ""
+            if last_user and last_asst:
+                retry_prompt += f"Previous Q: {last_user}\nPrevious A: {last_asst}\n\nFollow-up: "
+        retry_prompt += instruction
+        qa_messages = [{"role": "user", "content": retry_prompt}]
         retry = await krasis_chat(qa_messages, max_tokens=1200)
         retry = _strip_think_tags(retry)
-        if _is_bad_output(retry):
+        if _is_bad_output(retry, instruction, history):
             retry = "I'm having trouble with that one. Could you rephrase?"
         for i in range(0, len(retry), 4):
             yield {"type": "token", "data": retry[i:i+4]}

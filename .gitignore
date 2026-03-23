@@ -26,3 +26,5 @@ Desktop.ini
 *.key
 *.pem
 .webui_secret_key
+training/unsloth_compiled_cache/
+training/cast-lora-adapter/

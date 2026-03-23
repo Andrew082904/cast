@@ -295,14 +295,25 @@ async def warmup_model() -> None:
     global model_ready
     log.info(f"Warming up {KRASIS_MODEL}...")
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
-            resp = await client.post(f"{KRASIS_URL}/chat/completions", json={
+        async with httpx.AsyncClient(timeout=300) as client:
+            # Stream warmup so we can abort if thinking runs away
+            async with client.stream("POST", f"{KRASIS_URL}/chat/completions", json={
                 "model": KRASIS_MODEL,
                 "messages": [{"role": "user", "content": "x"}],
-                "stream": False,
+                "stream": True,
                 "max_tokens": 1,
-            })
-            resp.raise_for_status()
+            }) as resp:
+                resp.raise_for_status()
+                token_count = 0
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    if line.strip() == "data: [DONE]":
+                        break
+                    token_count += 1
+                    if token_count > 50:
+                        log.info("Warmup generated enough tokens, aborting stream.")
+                        break
         log.info(f"{KRASIS_MODEL} ready.")
     except Exception as e:
         log.warning(f"Warmup failed (Krasis may still be loading): {e}")
