@@ -1,18 +1,16 @@
 # Cast
 
-A local AI agent that runs on consumer hardware. Not a chatbot — an agent that controls your PC, your workshop, and learns about you over time.
-
-Built for makers, small shops, and anyone who wants a capable AI assistant without sending their data to the cloud.
+A local AI agent stack that runs a 35-billion parameter model on an $80 GPU. No cloud, no API keys, no subscriptions — just your hardware.
 
 ## What it does
 
-- **Conversational AI** — casual, context-aware chat with rolling conversation history
+- **Conversational AI** — context-aware chat with rolling conversation history
 - **Deep thinking** — complex questions trigger extended reasoning with self-reflection
 - **56 tools** — file management, PC control, web search, email, notifications, screenshots
-- **Workshop hardware** — resin/FDM printers, lead casting pot, vulcanizer, curing station, ventilation
 - **Persistent memory** — ChromaDB-backed semantic, episodic, and procedural memory
 - **Desktop widget** — always-on-top frameless window with system tray
 - **MCP server** — SSE/HTTP interface for Open WebUI and other MCP clients
+- **LoRA fine-tuning** — surgical MoE training that streams expert weights from disk, fitting on 8 GB VRAM
 
 ## Hardware requirements
 
@@ -37,7 +35,7 @@ Cast (Python, port 8001)          Krasis (Rust/Python/CUDA, port 8012)
 +-----------------------+         +----------------------------------+
          |
     56 tools
-    (PC, printers, email, web, memory, ...)
+    (PC, files, email, web, memory, ...)
 ```
 
 **Cast** is the agent layer — conversation management, tool execution, memory, and the user interface.
@@ -49,7 +47,7 @@ Cast (Python, port 8001)          Krasis (Rust/Python/CUDA, port 8012)
 ### 1. Clone and install Cast
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/cast.git
+git clone https://github.com/Andrew082904/cast.git
 cd cast
 python -m venv venv
 venv\Scripts\activate    # Windows
@@ -93,10 +91,10 @@ Cast starts on port 8001. Type in the terminal to chat, or open `http://localhos
 ## Configuration
 
 Edit `config.py` to set up:
-- Workshop equipment IPs (resin printer, FDM printer)
 - Email accounts (Gmail, iCloud)
 - Notification settings (ntfy, Twilio)
 - System prompt and personality
+- Tool permissions
 
 ## WSL2 notes
 
@@ -121,13 +119,14 @@ cast/
     bus.py             # Event bus
   tools/
     pc.py              # PC control (commands, apps, files)
-    printers.py        # Resin + FDM printer control
-    jig.py             # Casting jig calculations
     notifications.py   # Push + SMS notifications
     email.py           # Email checking and sending
     registry.py        # Tool dispatch
   memory/
     session.py         # Context building and event recording
+  training/
+    train_moe_lora.py  # Surgical MoE-aware LoRA training (disk-streaming experts)
+    cast_examples.jsonl # Training data
   static/
     index.html         # Web UI
     widget.html        # Widget UI
